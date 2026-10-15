@@ -8,6 +8,8 @@ const FS: Record<string, { name: string; kind: 'file' | 'dir' }[]> = {
     { name: 'src', kind: 'dir' },
     { name: 'node_modules', kind: 'dir' },
     { name: '.git', kind: 'dir' },
+    { name: 'dist', kind: 'dir' },
+    { name: '.DS_Store', kind: 'file' },
     { name: 'README.md', kind: 'file' },
   ],
   '/proj/src': [{ name: 'index.ts', kind: 'file' }],
@@ -26,8 +28,27 @@ const PANE = {
 } as const
 
 // the project root is /proj; the shell's cwd has wandered off to /other
-function fakeEngine(on: any, fills: unknown[], stored: Record<string, unknown> = {}) {
+// git ls-files answers: -m the modified files, -o the untracked ones, relative to cwd
+type Git = { modified?: string; untracked?: string; exitCode?: number }
+
+const ANSWERED = { result: {} as never, text: 'ok' }
+
+function fakeEngine(
+  on: any,
+  fills: unknown[],
+  stored: Record<string, unknown> = {},
+  git: Git = { exitCode: 128 },
+  toolAnswer: object = ANSWERED,
+) {
   mock.store(on, stored)
+  on('process.run', (_$: unknown, e: { argv: readonly string[] }) => ({ value: {
+    exitCode: git.exitCode ?? 0,
+    stdout: e.argv.includes('-m') ? git.modified ?? '' : git.untracked ?? '',
+    stderr: '',
+    isStdoutTruncated: false,
+    isStderrTruncated: false,
+  } }))
+  on('tool.call', () => toolAnswer)
   on('session.root', () => ({ value: '/proj' }))
   on('session.cwd', () => ({ value: '/other' }))
   on('fs.list', (_$: unknown, e: { path: string }) => ({ value:
@@ -169,4 +190,93 @@ test('up at the top of the drive stays there', async ($, on) => {
   await ui.press({ key: 'up' })
   expect(await ui.find({ key: 'proj' })).toBeDefined()
   await ui.unmount()
+})
+
+test('hides build output and OS clutter too', async ($, on) => {
+  fakeEngine(on, [])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ key: 'dist' })).toBeUndefined()
+  expect(await ui.find({ key: '.DS_Store' })).toBeUndefined()
+  expect(await ui.find({ key: 'README.md' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('/tree reopens a pane that waits undrawn instead of closing it', async ($, on) => {
+  fakeEngine(on, [])
+  const closed: string[] = []
+  let isPlaced = false
+  on('ui.panes', () => ({ value: [{ id: 'file-tree', title: 'Files', isShown: isPlaced, isFocused: false, isPlaced }] }))
+  on('ui.close', (_$: unknown, e: { id: string }) => {
+    closed.push(e.id)
+
+    return { value: undefined }
+  })
+
+  const reopened = await $.command.run({ command: 'tree', args: '' } as never)
+  expect(JSON.stringify(reopened)).toContain('opened')
+  expect(closed).toEqual([])
+
+  isPlaced = true
+  const shut = await $.command.run({ command: 'tree', args: '' } as never)
+  expect(JSON.stringify(shut)).toContain('closed')
+  expect(closed).toEqual(['file-tree'])
+})
+
+test('a file Claude edits is marked and its folder opened', async ($, on) => {
+  fakeEngine(on, [])
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    await $.tool.call({ tool: 'Edit', file_path: '/proj/src/index.ts', old_string: 'a', new_string: 'b' } as never)
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const edited = await ui.find({ key: 'src/index.ts' })
+    expect(edited?.text).toContain('●')
+    expect((await ui.find({ key: 'README.md' }))?.text).not.toContain('●')
+    await ui.unmount()
+  }
+})
+
+test('a refused edit marks nothing', async ($, on) => {
+  fakeEngine(on, [], {}, { exitCode: 128 }, { deny: 'no' })
+
+  await $.tool.call({ tool: 'Write', file_path: '/proj/README.md', content: 'x' } as never)
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ key: 'README.md' }))?.text).not.toContain('●')
+  await ui.unmount()
+})
+
+test('git marks modified files M and untracked ones ?', async ($, on) => {
+  fakeEngine(on, [], {}, { modified: 'README.md\nsrc/index.ts\n', untracked: 'notes/\nsrc/new.ts\n' })
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ key: 'README.md' }))?.text).toContain(' M')
+    expect((await ui.find({ key: 'src' }))?.text).toContain('•')
+    await ui.press({ key: 'src' })
+    expect((await ui.find({ key: 'src/index.ts' }))?.text).toContain(' M')
+    await ui.press({ key: 'src' })
+    await ui.unmount()
+  }
+})
+
+test('outside a git repository nothing is marked', async ($, on) => {
+  fakeEngine(on, [])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ key: 'README.md' }))?.text).not.toContain(' M')
+  expect((await ui.find({ key: 'src' }))?.text).not.toContain('•')
+  await ui.unmount()
+})
+
+test('collapse all folds every open folder', async ($, on) => {
+  fakeEngine(on, [])
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    await ui.press({ key: 'src' })
+    expect(await ui.find({ key: 'src/index.ts' })).toBeDefined()
+    await ui.press({ key: 'collapse' })
+    expect(await ui.find({ key: 'src/index.ts' })).toBeUndefined()
+    await ui.unmount()
+  }
 })

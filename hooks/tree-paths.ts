@@ -2,7 +2,10 @@
 
 export type Row = { path: string; name: string; depth: number; isDir: boolean }
 
-const HIDDEN = new Set(['.git', 'node_modules'])
+const HIDDEN = new Set([
+  '.git', 'node_modules', '.DS_Store', 'dist', 'build', '.next', '.turbo', 'coverage',
+  'venv', '.venv', '__pycache__', '.pytest_cache', '.mypy_cache', '.serena',
+])
 export const MAX_ROWS = 400
 
 export const slashes = (path: string) => {
@@ -55,4 +58,33 @@ export async function listRows(list: ListDir, root: string, rel: string, depth: 
   }
 
   return out.slice(0, MAX_ROWS)
+}
+
+// the folders above a relative path, outermost first: a/b/c.ts → a, a/b
+export const ancestors = (rel: string) =>
+  rel.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))
+
+// a path under root, relative to it; undefined when it lies elsewhere
+export const relativeTo = (root: string, path: string) => {
+  const head = root.endsWith('/') ? root : `${root}/`
+  const full = slashes(path)
+
+  return full.startsWith(head) ? full.slice(head.length) : undefined
+}
+
+const lines = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean)
+
+// git ls-files output (-m modified, -o --directory untracked) → a mark per row
+export function gitMarks(modified: string, untracked: string) {
+  const changed = new Set(lines(modified))
+  const fresh = new Set(lines(untracked))
+  const all = [...changed, ...fresh]
+
+  return (row: Row) => {
+    if (changed.has(row.path)) return ' M'
+    if (fresh.has(row.path) || fresh.has(`${row.path}/`)) return ' ?'
+    if (row.isDir && all.some(path => path.startsWith(`${row.path}/`))) return ' •'
+
+    return ''
+  }
 }
