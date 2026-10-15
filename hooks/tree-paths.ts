@@ -72,12 +72,13 @@ export const relativeTo = (root: string, path: string) => {
   return full.startsWith(head) ? full.slice(head.length) : undefined
 }
 
-const lines = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean)
+// git ls-files -z output: NUL-ended paths, spelled as they are (no quoting, no trim)
+const entries = (text: string) => text.split('\0').filter(Boolean)
 
-// git ls-files output (-m modified, -o --directory untracked) → a mark per row
+// git ls-files -z output (-m modified, -o --directory untracked) → a mark per row
 export function gitMarks(modified: string, untracked: string) {
-  const changed = new Set(lines(modified))
-  const fresh = new Set(lines(untracked))
+  const changed = new Set(entries(modified))
+  const fresh = new Set(entries(untracked))
   const all = [...changed, ...fresh]
 
   return (row: Row) => {

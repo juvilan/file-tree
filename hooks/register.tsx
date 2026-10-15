@@ -39,7 +39,7 @@ async function treeRoot($: any) {
 }
 
 async function git($: any, root: string, args: string[]) {
-  const ran = await $.process.run(['git', 'ls-files', ...args], { cwd: root, timeoutMs: GIT_TIMEOUT_MS })
+  const ran = await $.process.run(['git', 'ls-files', '-z', ...args], { cwd: root, timeoutMs: GIT_TIMEOUT_MS })
 
   return ran.exitCode === 0 ? ran.stdout : undefined
 }

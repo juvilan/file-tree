@@ -11,6 +11,7 @@ const FS: Record<string, { name: string; kind: 'file' | 'dir' }[]> = {
     { name: 'dist', kind: 'dir' },
     { name: '.DS_Store', kind: 'file' },
     { name: 'README.md', kind: 'file' },
+    { name: '수업 정리.md', kind: 'file' },
   ],
   '/proj/src': [{ name: 'index.ts', kind: 'file' }],
   '/other': [{ name: 'notes.md', kind: 'file' }],
@@ -28,7 +29,7 @@ const PANE = {
 } as const
 
 // the project root is /proj; the shell's cwd has wandered off to /other
-// git ls-files answers: -m the modified files, -o the untracked ones, relative to cwd
+// git ls-files -z answers: -m the modified files, -o the untracked ones, relative to cwd, NUL-ended
 type Git = { modified?: string; untracked?: string; exitCode?: number }
 
 const ANSWERED = { result: {} as never, text: 'ok' }
@@ -43,7 +44,7 @@ function fakeEngine(
   mock.store(on, stored)
   on('process.run', (_$: unknown, e: { argv: readonly string[] }) => ({ value: {
     exitCode: git.exitCode ?? 0,
-    stdout: e.argv.includes('-m') ? git.modified ?? '' : git.untracked ?? '',
+    stdout: (e.argv.includes('-m') ? git.modified ?? '' : git.untracked ?? '').replace(/\n/g, '\0'),
     stderr: '',
     isStdoutTruncated: false,
     isStderrTruncated: false,
@@ -279,4 +280,12 @@ test('collapse all folds every open folder', async ($, on) => {
     expect(await ui.find({ key: 'src/index.ts' })).toBeUndefined()
     await ui.unmount()
   }
+})
+
+test('git marks a file whose name is not ASCII', async ($, on) => {
+  fakeEngine(on, [], {}, { modified: '수업 정리.md\n' })
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ key: '수업 정리.md' }))?.text).toContain(' M')
+  await ui.unmount()
 })
