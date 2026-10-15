@@ -1,0 +1,5 @@
+{
+  "name": "local-mods-file-tree",
+  "owner": { "name": "local" },
+  "plugins": [{ "name": "file-tree", "source": "./" }]
+}
