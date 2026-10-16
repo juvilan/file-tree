@@ -307,7 +307,7 @@ test('git marks a file whose name is not ASCII', async ($, on) => {
   await ui.unmount()
 })
 
-test('usage sits under the tree, one figure per line', async ($, on) => {
+test('usage sits above the tree, one figure per line', async ($, on) => {
   fakeEngine(on, [])
   await $.session.measure(measure([
     { kind: 'five_hour', percentUsed: 62, resetsAt: '2026-10-16T06:30:00Z' },
@@ -320,7 +320,8 @@ test('usage sits under the tree, one figure per line', async ($, on) => {
     expect(five?.text).toContain('5h  ██████░░░░  62%  15:30 리셋')
     expect((await ui.find({ key: 'usage:seven_day' }))?.text).toContain('7d  ███████░░░  75%')
     expect((await ui.find({ key: 'usage:context' }))?.text).toContain('ctx ████░░░░░░  40%')
-    expect(await ui.find({ key: 'README.md' })).toBeDefined()
+    const [pane] = await ui.findAll({})
+    expect(pane!.text.indexOf('사용량')).toBeLessThan(pane!.text.indexOf('README.md'))
     await ui.unmount()
   }
 })

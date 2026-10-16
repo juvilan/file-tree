@@ -11,7 +11,7 @@ conversation in the fullscreen layout, above the prompt otherwise.
   holding either `•`.
 - `.git`, `node_modules`, build output (`dist`, `build`, `.next`, `coverage`, ...),
   Python caches and virtualenvs, `.DS_Store` and `.serena` are hidden.
-- Under the tree, a usage section lists the 5-hour and 7-day limits and the context window,
+- Above the tree, a usage section lists the 5-hour and 7-day limits and the context window,
   one per line with a bar, green below 70%, yellow from 70%, red from 90% (reset times in KST);
   the first time a limit passes 90% a toast says so.
 - `/tree` toggles the pane (a pane waiting undrawn on a narrow terminal is shown, not closed); `/tree <folder>` shows that folder and remembers it for later

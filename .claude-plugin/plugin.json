@@ -1,1 +1,1 @@
-{ "name": "file-tree", "version": "0.3.0", "description": "Show the working folder as a collapsible tree in a pane (/tree)", "types": "./types/index.d.ts" }
+{ "name": "file-tree", "version": "0.3.1", "description": "Show the working folder as a collapsible tree in a pane (/tree)", "types": "./types/index.d.ts" }

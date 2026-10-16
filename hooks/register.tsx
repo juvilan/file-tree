@@ -184,6 +184,28 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column">
+        {figures !== null && figures.limits.length > 0 && (
+          <Box key="usage" flexDirection="column" marginBottom={1}>
+            <Text dimColor>── 사용량 ──</Text>
+            {figures.limits.map(limit => {
+              const reset = limit.resetsAt === undefined ? undefined : formatReset(limit.resetsAt, now)
+
+              return (
+                <Box key={`usage:${limit.kind}`}>
+                  <Text color={tone(limit.percent)}>
+                    {usageRow(label(limit.kind), limit.percent)}
+                    {reset === undefined ? '' : `  ${reset} 리셋`}
+                  </Text>
+                </Box>
+              )
+            })}
+            {figures.contextPercent !== undefined && (
+              <Box key="usage:context">
+                <Text color={tone(figures.contextPercent)}>{usageRow('ctx', figures.contextPercent)}</Text>
+              </Box>
+            )}
+          </Box>
+        )}
         <Box flexDirection="row">
           <Button key="up" plain onPress={up}>↑ 상위</Button>
           <Button key="collapse" plain onPress={() => update($, expanded, () => [])}> ⊟ 모두 접기</Button>
@@ -211,28 +233,6 @@ export const register: Register = on => {
           )
         })}
         {rows.length >= MAX_ROWS && <Text dimColor>… more entries hidden</Text>}
-        {figures !== null && figures.limits.length > 0 && (
-          <Box key="usage" flexDirection="column" marginTop={1}>
-            <Text dimColor>── 사용량 ──</Text>
-            {figures.limits.map(limit => {
-              const reset = limit.resetsAt === undefined ? undefined : formatReset(limit.resetsAt, now)
-
-              return (
-                <Box key={`usage:${limit.kind}`}>
-                  <Text color={tone(limit.percent)}>
-                    {usageRow(label(limit.kind), limit.percent)}
-                    {reset === undefined ? '' : `  ${reset} 리셋`}
-                  </Text>
-                </Box>
-              )
-            })}
-            {figures.contextPercent !== undefined && (
-              <Box key="usage:context">
-                <Text color={tone(figures.contextPercent)}>{usageRow('ctx', figures.contextPercent)}</Text>
-              </Box>
-            )}
-          </Box>
-        )}
       </Box>
     )
   })
