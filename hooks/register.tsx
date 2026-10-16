@@ -1,7 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { Register } from 'claude-code'
 
-import type { ExpandedDirs, TouchedFiles, TreeRoot } from '../types'
+import type { ExpandedDirs, Limit, TouchedFiles, TreeRoot, Usage, Warned } from '../types'
+import { ALERT_AT, formatReset, label, row as usageRow, tone } from './usage-format'
 import { MAX_ROWS, ancestors, baseName, gitMarks, join, listRows, parent, relativeTo, slashes } from './tree-paths'
 
 const PANE = 'file-tree'
@@ -12,6 +13,8 @@ const expanded = atom({ plugin: 'file-tree', key: 'expanded' } as const, [] as E
 const ROOT_REF = { plugin: 'file-tree', key: 'root' } as const
 // files Claude wrote this session, as absolute paths
 const touched = atom({ plugin: 'file-tree', key: 'touched' } as const, [] as TouchedFiles)
+const usage = atom({ plugin: 'file-tree', key: 'usage' } as const, null as Usage | null)
+const warned = atom({ plugin: 'file-tree', key: 'warned' } as const, [] as Warned)
 const EDITING_TOOLS = /^(Edit|Write|NotebookEdit)$/
 const GIT_TIMEOUT_MS = 5000
 
@@ -68,7 +71,41 @@ async function markTouched($: any, filePath: string) {
   await update($, expanded, list => [...new Set([...list, ...ancestors(rel)])])
 }
 
+type Reading = {
+  context: { percent?: number; tokens?: number; window: number }
+  rateLimits: readonly { kind: string; percentUsed: number; resetsAt?: string }[]
+}
+
+// the engine's percent when it gives one, else the tokens over the window
+const contextPercent = ({ percent, tokens, window }: Reading['context']) =>
+  percent ?? (tokens !== undefined && window > 0 ? (tokens / window) * 100 : undefined)
+
+const toUsage = (reading: Reading): Usage => ({
+  limits: reading.rateLimits.map(({ kind, percentUsed, resetsAt }) => ({ kind, percent: percentUsed, resetsAt })),
+  contextPercent: contextPercent(reading.context),
+})
+
+// toast a window the first time it passes the threshold; forget it once it drops back
+async function warnPastThreshold($: any, limits: Limit[]) {
+  const before = await read($, warned)
+  const over = limits.filter(limit => limit.percent >= ALERT_AT).map(limit => limit.kind)
+  for (const limit of limits) {
+    if (over.includes(limit.kind) && !before.includes(limit.kind)) {
+      $.ui.toast(`사용 제한 ${label(limit.kind)} ${limit.percent}% — 리셋 전까지 아껴 쓰세요`)
+    }
+  }
+  await update($, warned, () => over)
+}
+
 export const register: Register = on => {
+  on('session.measure', async ($, e, next) => {
+    const now = toUsage(e)
+    await update($, usage, () => now)
+    await warnPastThreshold($, now.limits)
+
+    return next(e)
+  })
+
   on('tool.call', { tool: EDITING_TOOLS }, async ($, e, next) => {
     const ran = await next(e)
     const filePath = (e as { file_path?: unknown }).file_path ?? (e as { notebook_path?: unknown }).notebook_path
@@ -84,8 +121,12 @@ export const register: Register = on => {
       description: 'Toggle the folder tree pane; /tree <folder> shows that folder, /tree . the project',
     })
     void $.ui.open(OPEN_ARGS)
+    const started = await next(e)
+    // a reload starts the module over: pick up the figures the session already has
+    const reading = await $.session.usage()
+    if (reading.rateLimits.length > 0) await update($, usage, () => toUsage(reading))
 
-    return next(e)
+    return started
   })
 
   on('command.run', { command: 'tree' }, async ($, e) => {
@@ -127,8 +168,10 @@ export const register: Register = on => {
     const written = new Set(await read($, touched))
     const rows = await listRows(path => $.fs.list(path), root, '', 0, open)
     const gitMark = await readGitMarks($, root)
-    const mark = (row: { path: string; isDir: boolean; name: string; depth: number }) =>
-      `${gitMark(row)}${written.has(join(root, row.path)) ? ' ●' : ''}`
+    const mark = (entry: { path: string; isDir: boolean; name: string; depth: number }) =>
+      `${gitMark(entry)}${written.has(join(root, entry.path)) ? ' ●' : ''}`
+    const figures = await read($, usage)
+    const now = await $.clock.now()
     const toggle = (path: string) => () =>
       update($, expanded, list =>
         list.includes(path) ? list.filter(one => one !== path) : [...list, path],
@@ -168,6 +211,28 @@ export const register: Register = on => {
           )
         })}
         {rows.length >= MAX_ROWS && <Text dimColor>… more entries hidden</Text>}
+        {figures !== null && figures.limits.length > 0 && (
+          <Box key="usage" flexDirection="column" marginTop={1}>
+            <Text dimColor>── 사용량 ──</Text>
+            {figures.limits.map(limit => {
+              const reset = limit.resetsAt === undefined ? undefined : formatReset(limit.resetsAt, now)
+
+              return (
+                <Box key={`usage:${limit.kind}`}>
+                  <Text color={tone(limit.percent)}>
+                    {usageRow(label(limit.kind), limit.percent)}
+                    {reset === undefined ? '' : `  ${reset} 리셋`}
+                  </Text>
+                </Box>
+              )
+            })}
+            {figures.contextPercent !== undefined && (
+              <Box key="usage:context">
+                <Text color={tone(figures.contextPercent)}>{usageRow('ctx', figures.contextPercent)}</Text>
+              </Box>
+            )}
+          </Box>
+        )}
       </Box>
     )
   })

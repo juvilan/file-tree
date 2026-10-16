@@ -34,13 +34,24 @@ type Git = { modified?: string; untracked?: string; exitCode?: number }
 
 const ANSWERED = { result: {} as never, text: 'ok' }
 
+// 2026-10-16 03:00 UTC = 12:00 KST
+const NOW = Date.UTC(2026, 9, 16, 3, 0)
+
+const measure = (limits: { kind: string; percentUsed: number; resetsAt?: string }[], tokens?: number) => ({
+  context: { window: 200000, tokens },
+  rateLimits: limits,
+  changed: ['rateLimits'],
+}) as never
+
 function fakeEngine(
   on: any,
   fills: unknown[],
   stored: Record<string, unknown> = {},
   git: Git = { exitCode: 128 },
   toolAnswer: object = ANSWERED,
+  toasts: string[] = [],
 ) {
+  mock.clock(on, { now: NOW })
   mock.store(on, stored)
   on('process.run', (_$: unknown, e: { argv: readonly string[] }) => ({ value: {
     exitCode: git.exitCode ?? 0,
@@ -50,6 +61,12 @@ function fakeEngine(
     isStderrTruncated: false,
   } }))
   on('tool.call', () => toolAnswer)
+  on('session.measure', (_$: unknown, e: { changed: string[] }) => ({ changed: e.changed }))
+  on('ui.toast', (_$: unknown, e: { text: string }) => {
+    toasts.push(e.text)
+
+    return { value: undefined }
+  })
   on('session.root', () => ({ value: '/proj' }))
   on('session.cwd', () => ({ value: '/other' }))
   on('fs.list', (_$: unknown, e: { path: string }) => ({ value:
@@ -288,4 +305,44 @@ test('git marks a file whose name is not ASCII', async ($, on) => {
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ key: '수업 정리.md' }))?.text).toContain(' M')
   await ui.unmount()
+})
+
+test('usage sits under the tree, one figure per line', async ($, on) => {
+  fakeEngine(on, [])
+  await $.session.measure(measure([
+    { kind: 'five_hour', percentUsed: 62, resetsAt: '2026-10-16T06:30:00Z' },
+    { kind: 'seven_day', percentUsed: 75 },
+  ], 80000))
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    const five = await ui.find({ key: 'usage:five_hour' })
+    expect(five?.text).toContain('5h  ██████░░░░  62%  15:30 리셋')
+    expect((await ui.find({ key: 'usage:seven_day' }))?.text).toContain('7d  ███████░░░  75%')
+    expect((await ui.find({ key: 'usage:context' }))?.text).toContain('ctx ████░░░░░░  40%')
+    expect(await ui.find({ key: 'README.md' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('no usage section before the first reading', async ($, on) => {
+  fakeEngine(on, [])
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect(await ui.find({ key: 'usage:five_hour' })).toBeUndefined()
+  expect(await ui.find({ key: 'README.md' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('crossing 90% toasts once per window until it drops back', async ($, on) => {
+  const toasts: string[] = []
+  fakeEngine(on, [], {}, { exitCode: 128 }, ANSWERED, toasts)
+
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 85 }]))
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 91 }]))
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 95 }]))
+  expect(toasts).toHaveLength(1)
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 3 }]))
+  await $.session.measure(measure([{ kind: 'five_hour', percentUsed: 92 }]))
+  expect(toasts).toHaveLength(2)
 })
